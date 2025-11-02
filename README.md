@@ -38,11 +38,10 @@ dune install
 sudo apt-get install systemtap-sdt-dev bpftrace
 ```
 
-**macOS:**
+**macOS and FreeBSD:**
 ```bash
 # DTrace is built-in, no installation needed
 ```
-
 ### Basic Usage
 
 ```ocaml
