@@ -1,0 +1,30 @@
+#!/usr/bin/env bpftrace
+
+/*
+ * Trace JSON USDT probes from ocaml_usdt
+ *
+ * Usage:
+ *   sudo ./trace_json.bt -c ./complex.exe
+ *   sudo ./trace_json.bt -p <pid>
+ *
+ * For pretty JSON output, pipe through jq:
+ *   sudo ./trace_json.bt -p <pid> | grep "JSON:" | cut -d' ' -f2- | jq .
+ */
+
+BEGIN
+{
+    printf("Tracing JSON USDT probes... Hit Ctrl-C to end.\n");
+    printf("Tip: Pipe through 'grep JSON: | cut -d' ' -f2- | jq .' for pretty JSON\n\n");
+}
+
+/* JSON probe with probe name and JSON payload */
+usdt::ocaml_app:probe__json
+{
+    printf("Probe: %s\n", str(arg0));
+    printf("JSON: %s\n\n", str(arg1));
+}
+
+END
+{
+    printf("\nTracing complete.\n");
+}

@@ -1,0 +1,42 @@
+(executable
+ (name bench_core)
+ (libraries ocaml_usdt core core_bench)
+ (modes native))
+
+(executable
+ (name bench_json)
+ (libraries ocaml_usdt.json yojson core core_bench)
+ (preprocess (pps ppx_deriving_yojson))
+ (modes native))
+
+(executable
+ (name bench_fast_vs_regular)
+ (libraries ocaml_usdt core core_bench)
+ (modes native))
+
+(executable
+ (name bench_v1_vs_v2)
+ (libraries ocaml_usdt core core_bench)
+ (modes native))
+
+(executable
+ (name bench_all_apis)
+ (libraries ocaml_usdt core core_bench)
+ (modes native))
+
+(alias
+ (name bench)
+ (deps bench_core.exe bench_json.exe bench_v1_vs_v2.exe bench_all_apis.exe))
+
+(rule
+ (alias runbench-core)
+ (action (run ./bench_core.exe -ascii -quota 2)))
+
+(rule
+ (alias runbench-json)
+ (action (run ./bench_json.exe -ascii -quota 2)))
+
+(rule
+ (alias runbench)
+ (deps (alias runbench-core) (alias runbench-json))
+ (action (progn)))

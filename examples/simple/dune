@@ -1,0 +1,4 @@
+(executable
+ (name example)
+ (libraries ocaml_usdt unix)
+ (modes native))

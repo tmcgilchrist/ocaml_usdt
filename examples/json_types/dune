@@ -1,0 +1,6 @@
+(executable
+ (name complex)
+ (libraries ocaml_usdt ocaml_usdt.json unix lwt lwt.unix cohttp cohttp-lwt-unix yojson ppx_deriving_yojson.runtime)
+ (preprocess (pps ppx_deriving_yojson))
+ (modes native)
+ (optional))

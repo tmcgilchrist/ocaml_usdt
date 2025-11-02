@@ -1,0 +1,10 @@
+(library
+ (name usdt_json)
+ (public_name ocaml_usdt.json)
+ (synopsis "USDT probe support for OCaml - JSON serialization module")
+ (libraries yojson)
+ (foreign_stubs
+  (language c)
+  (names usdt_json_stubs)
+  (flags :standard -DHAVE_SDT_H))
+ (modules usdt_json))

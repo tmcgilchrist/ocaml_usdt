@@ -1,0 +1,82 @@
+#!/usr/bin/env bpftrace
+
+/*
+ * Trace simple (non-JSON) USDT probes from ocaml_usdt
+ *
+ * Usage:
+ *   sudo ./trace_simple.bt -c ./example.exe
+ *   sudo ./trace_simple.bt -p <pid>
+ */
+
+BEGIN
+{
+    printf("Tracing simple USDT probes... Hit Ctrl-C to end.\n");
+}
+
+/* Generic probe with 0 args */
+usdt::ocaml_app:generic__probe0
+{
+    printf("probe0: %s\n", str(arg0));
+}
+
+/* Generic probe with 1 arg */
+usdt::ocaml_app:generic__probe1
+{
+    printf("probe1: %s arg1=%d\n", str(arg0), arg1);
+}
+
+/* Generic probe with 2 args */
+usdt::ocaml_app:generic__probe2
+{
+    printf("probe2: %s arg1=%d arg2=%ld\n", str(arg0), arg1, arg2);
+}
+
+/* Generic probe with 3 args */
+usdt::ocaml_app:generic__probe3
+{
+    printf("probe3: %s arg1=%d arg2=%d arg3=%d\n", str(arg0), arg1, arg2, arg3);
+}
+
+/* Generic probe with 4 args */
+usdt::ocaml_app:generic__probe4
+{
+    printf("probe4: %s arg1=%d arg2=%d arg3=%d arg4=%d\n",
+           str(arg0), arg1, arg2, arg3, arg4);
+}
+
+/* Generic probe with 5 args */
+usdt::ocaml_app:generic__probe5
+{
+    printf("probe5: %s arg1=%d arg2=%d arg3=%d arg4=%d arg5=%d\n",
+           str(arg0), arg1, arg2, arg3, arg4, arg5);
+}
+
+/* Generic probe with 6 args */
+usdt::ocaml_app:generic__probe6
+{
+    printf("probe6: %s arg1=%d arg2=%d arg3=%d arg4=%d arg5=%d arg6=%ld\n",
+           str(arg0), arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+/* String probe */
+usdt::ocaml_app:generic__probe__string
+{
+    printf("probe_string: %s str=%s\n", str(arg0), str(arg1));
+}
+
+/* String probe with 2 strings */
+usdt::ocaml_app:generic__probe__string2
+{
+    printf("probe_string2: %s str1=%s str2=%s\n", str(arg0), str(arg1), str(arg2));
+}
+
+/* Int + string probe */
+usdt::ocaml_app:generic__probe__int__string
+{
+    printf("probe_int_string: %s int=%d str=%s\n", str(arg0), arg1, str(arg2));
+}
+
+END
+{
+    printf("\nTracing complete.\n");
+}

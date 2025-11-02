@@ -1,0 +1,5 @@
+(executable
+ (name server)
+ (libraries ocaml_usdt unix lwt lwt.unix cohttp cohttp-lwt-unix)
+ (modes native)
+ (optional))

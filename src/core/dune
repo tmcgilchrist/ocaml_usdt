@@ -1,0 +1,9 @@
+(library
+ (name ocaml_usdt)
+ (public_name ocaml_usdt)
+ (synopsis "USDT probe support for OCaml - Core module")
+ (foreign_stubs
+  (language c)
+  (names usdt_stubs usdt_fast_stubs usdt_v2_stubs)
+  (flags :standard -DHAVE_SDT_H))
+ (modules ocaml_usdt ocaml_usdt_fast ocaml_usdt_v2 ocaml_usdt_v2_closure))
