@@ -1,0 +1,10 @@
+depexts: [
+  ["systemtap-sdt-dev"] {os-distribution = "debian"}
+  ["systemtap-sdt-dev"] {os-distribution = "ubuntu"}
+  ["systemtap-sdt-devel"] {os-distribution = "fedora"}
+  ["systemtap-sdt-devel"] {os-distribution = "rhel"}
+  ["systemtap-sdt-devel"] {os-distribution = "centos"}
+  ["systemtap-sdt-devel"] {os-distribution = "ol"}
+  ["systemtap-sdt-devel"] {os-distribution = "rocky"}
+  ["systemtap-sdt-devel"] {os-distribution = "almalinux"}
+]

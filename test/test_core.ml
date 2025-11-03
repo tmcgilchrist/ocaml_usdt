@@ -1,83 +1,93 @@
-(* Tests for core USDT functionality *)
+(* Tests for new unified USDT API *)
 
-let test_probe0 () =
-  Printf.printf "Test: probe0... ";
-  Ocaml_usdt.probe0 "test_probe0";
+(* Register probes once at module initialization *)
+let probe0 = Ocaml_usdt.register "test_probe0"
+let probe1 = Ocaml_usdt.register "test_probe1"
+let probe2 = Ocaml_usdt.register "test_probe2"
+let probe3 = Ocaml_usdt.register "test_probe3"
+let probe4 = Ocaml_usdt.register "test_probe4"
+let probe5 = Ocaml_usdt.register "test_probe5"
+let probe6 = Ocaml_usdt.register "test_probe6"
+let lazy_probe1 = Ocaml_usdt.register "test_lazy1"
+let lazy_probe_variadic = Ocaml_usdt.register "test_lazy_variadic"
+let enabled_probe = Ocaml_usdt.register "test_enabled"
+
+let test_fire () =
+  Printf.printf "Test: fire (no args)... ";
+  Ocaml_usdt.fire probe0;
   Printf.printf "OK\n%!"
 
-let test_probe1 () =
-  Printf.printf "Test: probe1... ";
-  Ocaml_usdt.probe1 "test_probe1" 42;
+let test_fire1 () =
+  Printf.printf "Test: fire1... ";
+  Ocaml_usdt.fire1 probe1 42;
   Printf.printf "OK\n%!"
 
-let test_probe2 () =
-  Printf.printf "Test: probe2... ";
-  Ocaml_usdt.probe2 "test_probe2" 42 12345L;
+let test_fire2 () =
+  Printf.printf "Test: fire2... ";
+  Ocaml_usdt.fire2 probe2 42 123;
   Printf.printf "OK\n%!"
 
-let test_probe3 () =
-  Printf.printf "Test: probe3... ";
-  Ocaml_usdt.probe3 "test_probe3" 1 2 3;
+let test_fire3 () =
+  Printf.printf "Test: fire3... ";
+  Ocaml_usdt.fire3 probe3 1 2 3;
   Printf.printf "OK\n%!"
 
-let test_probe4 () =
-  Printf.printf "Test: probe4... ";
-  Ocaml_usdt.probe4 "test_probe4" 1 2 3 4;
+let test_fire4 () =
+  Printf.printf "Test: fire4... ";
+  Ocaml_usdt.fire4 probe4 1 2 3 4;
   Printf.printf "OK\n%!"
 
-let test_probe5 () =
-  Printf.printf "Test: probe5... ";
-  Ocaml_usdt.probe5 "test_probe5" 1 2 3 4 5;
+let test_fire5 () =
+  Printf.printf "Test: fire5... ";
+  Ocaml_usdt.fire5 probe5 1 2 3 4 5;
   Printf.printf "OK\n%!"
 
-let test_probe6 () =
-  Printf.printf "Test: probe6... ";
-  Ocaml_usdt.probe6 "test_probe6" 1 2 3 4 5 6789L;
-  Printf.printf "OK\n%!"
-
-let test_probe_string () =
-  Printf.printf "Test: probe_string... ";
-  Ocaml_usdt.probe_string "test_string" "hello world";
-  Printf.printf "OK\n%!"
-
-let test_probe_string2 () =
-  Printf.printf "Test: probe_string2... ";
-  Ocaml_usdt.probe_string2 "test_string2" "hello" "world";
-  Printf.printf "OK\n%!"
-
-let test_probe_int_string () =
-  Printf.printf "Test: probe_int_string... ";
-  Ocaml_usdt.probe_int_string "test_int_string" 42 "answer";
+let test_fire6 () =
+  Printf.printf "Test: fire6... ";
+  Ocaml_usdt.fire6 probe6 1 2 3 4 5 6;
   Printf.printf "OK\n%!"
 
 let test_is_enabled () =
   Printf.printf "Test: is_enabled... ";
-  let enabled = Ocaml_usdt.is_enabled "test_enabled" in
+  let enabled = Ocaml_usdt.is_enabled enabled_probe in
   Printf.printf "%s\n%!" (if enabled then "ENABLED" else "DISABLED")
 
-let test_lazy_probe1 () =
-  Printf.printf "Test: Lazy.probe1... ";
+let test_fire_lazy_int () =
+  Printf.printf "Test: fire_lazy (single int)... ";
   let computation_ran = ref false in
-  Ocaml_usdt.Lazy.probe1 "test_lazy1" (fun () ->
+  Ocaml_usdt.fire_lazy lazy_probe1 (fun () ->
     computation_ran := true;
-    42
+    [Ocaml_usdt.I 42]
   );
   if !computation_ran then
     Printf.printf "OK (computation ran - probe enabled)\n%!"
   else
     Printf.printf "OK (computation skipped - probe disabled)\n%!"
 
-let test_lazy_probe2 () =
-  Printf.printf "Test: Lazy.probe2... ";
-  Ocaml_usdt.Lazy.probe2 "test_lazy2"
-    (fun () -> 42)
-    (fun () -> 12345L);
+let test_fire_lazy_variadic () =
+  Printf.printf "Test: fire_lazy (variadic)... ";
+  Ocaml_usdt.fire_lazy lazy_probe_variadic (fun () ->
+    [ Ocaml_usdt.I 42
+    ; Ocaml_usdt.I64 12345L
+    ; Ocaml_usdt.S "hello world"
+    ]
+  );
   Printf.printf "OK\n%!"
 
-let test_lazy_probe_string () =
-  Printf.printf "Test: Lazy.probe_string... ";
-  Ocaml_usdt.Lazy.probe_string "test_lazy_string"
-    (fun () -> "expensive string");
+let test_fire_lazy_string () =
+  Printf.printf "Test: fire_lazy (string)... ";
+  let string_probe = Ocaml_usdt.register "test_lazy_string" in
+  Ocaml_usdt.fire_lazy string_probe (fun () ->
+    [Ocaml_usdt.S "expensive string"]
+  );
+  Printf.printf "OK\n%!"
+
+let test_fire_lazy_int64 () =
+  Printf.printf "Test: fire_lazy (int64)... ";
+  let int64_probe = Ocaml_usdt.register "test_lazy_int64" in
+  Ocaml_usdt.fire_lazy int64_probe (fun () ->
+    [Ocaml_usdt.I64 (Int64.of_float (Unix.gettimeofday () *. 1e9))]
+  );
   Printf.printf "OK\n%!"
 
 let test_provider () =
@@ -92,24 +102,29 @@ let test_provider () =
   Ocaml_usdt.set_provider "ocaml_app";
   Printf.printf "OK\n%!"
 
+let test_probe_name () =
+  Printf.printf "Test: probe_name... ";
+  let name = Ocaml_usdt.probe_name probe1 in
+  Printf.printf "name=%s " name;
+  Printf.printf "OK\n%!"
+
 let () =
-  Printf.printf "=== Core USDT Tests ===\n";
+  Printf.printf "=== New Unified USDT API Tests ===\n";
   Printf.printf "PID: %d\n\n" (Unix.getpid ());
 
-  test_probe0 ();
-  test_probe1 ();
-  test_probe2 ();
-  test_probe3 ();
-  test_probe4 ();
-  test_probe5 ();
-  test_probe6 ();
-  test_probe_string ();
-  test_probe_string2 ();
-  test_probe_int_string ();
+  test_fire ();
+  test_fire1 ();
+  test_fire2 ();
+  test_fire3 ();
+  test_fire4 ();
+  test_fire5 ();
+  test_fire6 ();
   test_is_enabled ();
-  test_lazy_probe1 ();
-  test_lazy_probe2 ();
-  test_lazy_probe_string ();
+  test_fire_lazy_int ();
+  test_fire_lazy_variadic ();
+  test_fire_lazy_string ();
+  test_fire_lazy_int64 ();
   test_provider ();
+  test_probe_name ();
 
   Printf.printf "\nAll tests passed!\n%!"

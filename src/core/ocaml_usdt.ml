@@ -1,68 +1,75 @@
-(* External C functions for USDT probes *)
+(* USDT Probes for OCaml - Production API
+ *
+ * Unified API with three approaches:
+ * 1. Direct - Fast int-only probes (fire, fire1-fire6)
+ * 2. Lazy - Variadic GADT for expensive computation
+ * 3. JSON - Complex type serialization
+ *)
 
-(* Basic probes *)
-external probe0_raw : string -> unit = "ocaml_usdt_probe0"
-external probe1_raw : string -> int -> unit = "ocaml_usdt_probe1"
-external probe2_raw : string -> int -> int64 -> unit = "ocaml_usdt_probe2"
-external probe3_raw : string -> int -> int -> int -> unit = "ocaml_usdt_probe3"
-external probe4_raw : string -> int -> int -> int -> int -> unit = "ocaml_usdt_probe4"
-external probe5_raw : string -> int -> int -> int -> int -> int -> unit = "ocaml_usdt_probe5_bytecode" "ocaml_usdt_probe5"
-external probe6_raw : string -> int -> int -> int -> int -> int -> int64 -> unit = "ocaml_usdt_probe6_bytecode" "ocaml_usdt_probe6"
+(** {1 Core Types} *)
 
-(* String probes *)
-external probe_string_raw : string -> string -> unit = "ocaml_usdt_probe_string"
-external probe_string2_raw : string -> string -> string -> unit = "ocaml_usdt_probe_string2"
-external probe_int_string_raw : string -> int -> string -> unit = "ocaml_usdt_probe_int_string"
+type probe = int
 
-(* Enabled checks *)
-external is_enabled_raw : string -> bool = "ocaml_usdt_is_enabled"
+(* GADT for variadic lazy arguments *)
+type arg =
+  | I : int -> arg
+  | I64 : int64 -> arg
+  | S : string -> arg
 
-(* Provider management *)
-external set_provider_raw : string -> unit = "ocaml_usdt_set_provider"
-external get_provider_raw : unit -> string = "ocaml_usdt_get_provider"
+(** {1 Registration} *)
 
-(* Inline wrappers for minimal overhead *)
-let[@inline] probe0 name = probe0_raw name
-let[@inline] probe1 name arg1 = probe1_raw name arg1
-let[@inline] probe2 name arg1 arg2 = probe2_raw name arg1 arg2
-let[@inline] probe3 name arg1 arg2 arg3 = probe3_raw name arg1 arg2 arg3
-let[@inline] probe4 name arg1 arg2 arg3 arg4 = probe4_raw name arg1 arg2 arg3 arg4
-let[@inline] probe5 name arg1 arg2 arg3 arg4 arg5 = probe5_raw name arg1 arg2 arg3 arg4 arg5
-let[@inline] probe6 name arg1 arg2 arg3 arg4 arg5 arg6 = probe6_raw name arg1 arg2 arg3 arg4 arg5 arg6
+external register : string -> probe = "ocaml_usdt_register"
+external is_enabled : probe -> bool = "ocaml_usdt_is_enabled"
 
-let[@inline] probe_string name str = probe_string_raw name str
-let[@inline] probe_string2 name str1 str2 = probe_string2_raw name str1 str2
-let[@inline] probe_int_string name i str = probe_int_string_raw name i str
+(** {1 Direct API (Fast Path)} *)
 
-let[@inline] is_enabled name = is_enabled_raw name
+external fire0 : probe -> unit =
+  "ocaml_usdt_fire0" [@@noalloc]
 
-let[@inline] set_provider name = set_provider_raw name
-let[@inline] get_provider () = get_provider_raw ()
+external fire1_internal : probe -> (int [@untagged]) -> unit =
+  "ocaml_usdt_fire1_bytecode" "ocaml_usdt_fire1" [@@noalloc]
 
-(* Lazy evaluation module for expensive argument computation *)
-module Lazy = struct
-  let[@inline] probe1 name arg1_fn =
-    if is_enabled_raw name then
-      probe1_raw name (arg1_fn ())
+external fire3_internal : probe -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> unit =
+  "ocaml_usdt_fire3_bytecode" "ocaml_usdt_fire3" [@@noalloc]
 
-  let[@inline] probe2 name arg1_fn arg2_fn =
-    if is_enabled_raw name then
-      probe2_raw name (arg1_fn ()) (arg2_fn ())
+external fire4_internal : probe -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> unit =
+  "ocaml_usdt_fire4_bytecode" "ocaml_usdt_fire4" [@@noalloc]
 
-  let[@inline] probe3 name arg1_fn arg2_fn arg3_fn =
-    if is_enabled_raw name then
-      probe3_raw name (arg1_fn ()) (arg2_fn ()) (arg3_fn ())
+external fire5_internal : probe -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> unit =
+  "ocaml_usdt_fire5_bytecode" "ocaml_usdt_fire5" [@@noalloc]
 
-  let[@inline] probe_string name str_fn =
-    if is_enabled_raw name then
-      probe_string_raw name (str_fn ())
-end
+external fire6_internal : probe -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> (int [@untagged]) -> unit =
+  "ocaml_usdt_fire6_bytecode" "ocaml_usdt_fire6" [@@noalloc]
 
-(* High-performance API with reduced FFI overhead *)
-module Fast = Ocaml_usdt_fast
+let fire = fire0
+let fire1 = fire1_internal
 
-(* V2 API - proposed unified registration-based API *)
-module V2 = Ocaml_usdt_v2
+(* fire2 in the new API is int -> int -> unit, implemented using fire3 with 0 as third arg *)
+let[@inline] fire2 probe arg1 arg2 =
+  fire3_internal probe arg1 arg2 0
 
-(* V2_closure API - experimental closure-based lazy evaluation *)
-module V2_closure = Ocaml_usdt_v2_closure
+let fire3 = fire3_internal
+let fire4 = fire4_internal
+let fire5 = fire5_internal
+let fire6 = fire6_internal
+
+(** {1 Lazy API (Variadic)} *)
+
+(* External C function for variadic probe *)
+external fire_variadic_raw : probe -> arg list -> unit = "ocaml_usdt_fire_variadic"
+
+let[@inline] fire_lazy probe args_fn =
+  if is_enabled probe then
+    let args = args_fn () in
+    fire_variadic_raw probe args
+
+(** {1 Provider Configuration} *)
+
+(* Note: JSON support is provided by the ocaml_usdt.json library *)
+
+external set_provider : string -> unit = "ocaml_usdt_set_provider"
+external get_provider : unit -> string = "ocaml_usdt_get_provider"
+
+(** {1 Debugging} *)
+
+external probe_name : probe -> string = "ocaml_usdt_probe_name"
