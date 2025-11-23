@@ -1,14 +1,12 @@
 #include <caml/mlvalues.h>
 #include <caml/memory.h>
 #include <caml/alloc.h>
+#include <caml/fail.h>
 #include <sys/sdt.h>
 #include <string.h>
 
-/* Compatibility layer for macOS */
-#ifndef DTRACE_PROBE2
-#define DTRACE_PROBE2(provider, name, arg1, arg2) do {} while (0)
-#define DTRACE_PROBE2_ENABLED(provider, name) (0)
-#endif
+/* Include the USDT probe compatibility layer */
+#include "../core/usdt_probes.h"
 
 /*
  * JSON probe support for OCaml USDT
