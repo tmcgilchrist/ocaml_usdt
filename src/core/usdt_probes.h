@@ -14,9 +14,41 @@
 #define DTRACE_PROBE5(provider, name, arg1, arg2, arg3, arg4, arg5) do {} while (0)
 #define DTRACE_PROBE6(provider, name, arg1, arg2, arg3, arg4, arg5, arg6) do {} while (0)
 #define DTRACE_PROBE7(provider, name, arg1, arg2, arg3, arg4, arg5, arg6, arg7) do {} while (0)
+#endif
 
+/* DTRACE_PROBE_ENABLED macros are not provided by Linux sys/sdt.h
+ * For runtime enabled checks, we would need semaphore support
+ * For now, we provide fallback definitions that always return 0 */
+#ifndef DTRACE_PROBE_ENABLED
 #define DTRACE_PROBE_ENABLED(provider, name) (0)
+#endif
+
+#ifndef DTRACE_PROBE1_ENABLED
+#define DTRACE_PROBE1_ENABLED(provider, name) (0)
+#endif
+
+#ifndef DTRACE_PROBE2_ENABLED
 #define DTRACE_PROBE2_ENABLED(provider, name) (0)
+#endif
+
+#ifndef DTRACE_PROBE3_ENABLED
+#define DTRACE_PROBE3_ENABLED(provider, name) (0)
+#endif
+
+#ifndef DTRACE_PROBE4_ENABLED
+#define DTRACE_PROBE4_ENABLED(provider, name) (0)
+#endif
+
+#ifndef DTRACE_PROBE5_ENABLED
+#define DTRACE_PROBE5_ENABLED(provider, name) (0)
+#endif
+
+#ifndef DTRACE_PROBE6_ENABLED
+#define DTRACE_PROBE6_ENABLED(provider, name) (0)
+#endif
+
+#ifndef DTRACE_PROBE7_ENABLED
+#define DTRACE_PROBE7_ENABLED(provider, name) (0)
 #endif
 
 /*
