@@ -1,0 +1,5 @@
+(executable
+ (name ocdof)
+ (public_name ocdof)
+ (package ocaml_usdt_dof)
+ (libraries object dof cmdliner yojson))

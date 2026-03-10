@@ -1,0 +1,4 @@
+(library
+ (name dof)
+ (public_name ocaml_usdt_dof.dof)
+ (libraries object))

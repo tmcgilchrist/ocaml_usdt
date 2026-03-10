@@ -11,7 +11,7 @@ Userland Statically Defined Tracing (USDT) probes for OCaml applications. Compat
   - `Usdt_json`: Complex OCaml types via JSON serialization
 - **Type-safe** - Compile-time checks with explicit serializers
 - **Universal compatibility** - Works with DTrace, SystemTap, bpftrace, perf
-- **Platform support** - macOS, Linux, *BSD, illumos
+- **Platform support** - macOS, Linux, *BSD, Illumos
 
 Inspired by Rust [usdt](https://github.com/oxidecomputer/usdt) crate.
 
@@ -276,12 +276,12 @@ See `DESIGN.md` for detailed architecture and rationale.
 
 ## Performance Characteristics
 
-| Operation | Overhead (disabled) | Overhead (enabled) |
-|-----------|--------------------|--------------------|
-| Simple probe (probe1-6) | ~1-2ns | ~100-500ns |
-| String probe | ~1-2ns | ~100-500ns |
-| JSON probe (small) | ~1-2ns | ~200-1000ns |
-| JSON probe (large) | ~1-2ns | ~1000-5000ns |
+| Operation               | Overhead (disabled) | Overhead (enabled) |
+|-------------------------|---------------------|--------------------|
+| Simple probe (probe1-6) | ~1-2ns              | ~100-500ns         |
+| String probe            | ~1-2ns              | ~100-500ns         |
+| JSON probe (small)      | ~1-2ns              | ~200-1000ns        |
+| JSON probe (large)      | ~1-2ns              | ~1000-5000ns       |
 
 ## Platform Support
 
@@ -290,7 +290,7 @@ See `DESIGN.md` for detailed architecture and rationale.
 | Linux    | ❌     | ✅        | ✅       | ✅   |
 | macOS    | ✅     | ❌        | ❌       | ❌   |
 | FreeBSD  | ✅     | ❌        | ❌       | ❌   |
-| illumos  | ✅     | ❌        | ❌       | ❌   |
+| Illumos  | ✅     | ❌        | ❌       | ❌   |
 
 ## Benchmarking
 

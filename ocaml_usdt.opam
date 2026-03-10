@@ -28,6 +28,8 @@ depends: [
   "ocaml" {>= "4.14"}
   "dune" {>= "3.15" & >= "3.15"}
   "yojson" {>= "2.0"}
+  "object" {>= "0.1.0"}
+  "cmdliner" {>= "1.2.0"}
   "odoc" {with-doc}
 ]
 depopts: [

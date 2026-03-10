@@ -1,0 +1,3 @@
+pin-depends: [
+  ["object.0.1.0" "git+https://github.com/tmcgilchrist/object.git#2d5ef4aef38f3cee1f7f8f3c0cc52174410477fd"]
+]
