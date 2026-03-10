@@ -1,0 +1,355 @@
+#!/usr/bin/env bpftrace
+/*
+ * ocaml_gc_counters.bt - OCaml GC Counter Monitor
+ *
+ * This script demonstrates the USDT counter probes for runtime event
+ * counters. It tracks detailed GC metrics and heap statistics.
+ * bpftrace port of ocaml_gc_counters.d.
+ *
+ * Usage:
+ *   sudo bpftrace ocaml_gc_counters.bt /path/to/ocaml_binary
+ *   sudo bpftrace -c './your_ocaml_program' ocaml_gc_counters.bt ./your_ocaml_program
+ *   sudo bpftrace -p <pid> ocaml_gc_counters.bt /path/to/ocaml_binary
+ *
+ * The first positional argument ($1) must be the path to the OCaml binary.
+ *
+ * This script showcases all 29 counter probes:
+ * - Minor GC: promoted/allocated bytes and words
+ * - Force Minor GC: tracking why GC was triggered
+ * - Major GC: heap statistics (pool/large words, fragmentation)
+ * - Major GC: work counters and slice metrics
+ * - Request counters: allocation and speed adjustment
+ * - Table reallocation: ref/ephe/custom tables
+ */
+
+BEGIN
+{
+    printf("Tracing OCaml GC counters... Hit Ctrl-C to end.\n\n");
+}
+
+/*
+ * Minor GC Counters - track allocation and promotion
+ */
+usdt:$1:ocaml:counter__minor__promoted
+{
+    @minor_promoted_bytes += arg1;
+    @minor_promoted_count++;
+}
+
+usdt:$1:ocaml:counter__minor__promoted__words
+{
+    @minor_promoted_words += arg1;
+}
+
+usdt:$1:ocaml:counter__minor__allocated
+{
+    @minor_allocated_bytes += arg1;
+    @minor_allocated_count++;
+}
+
+usdt:$1:ocaml:counter__minor__allocated__words
+{
+    @minor_allocated_words += arg1;
+}
+
+/*
+ * Force Minor GC Counters - understand GC pressure
+ */
+usdt:$1:ocaml:counter__force__minor__alloc__small
+{
+    @force_minor_alloc_small++;
+    printf("  [%s] Domain %d: Forced minor GC (alloc_small)\n",
+           strftime("%H:%M:%S", nsecs), arg0);
+}
+
+usdt:$1:ocaml:counter__force__minor__make__vect
+{
+    @force_minor_make_vect++;
+    printf("  [%s] Domain %d: Forced minor GC (make_vect)\n",
+           strftime("%H:%M:%S", nsecs), arg0);
+}
+
+usdt:$1:ocaml:counter__force__minor__set__minor__heap__size
+{
+    @force_minor_set_heap_size++;
+    printf("  [%s] Domain %d: Forced minor GC (set_heap_size)\n",
+           strftime("%H:%M:%S", nsecs), arg0);
+}
+
+usdt:$1:ocaml:counter__force__minor__memprof
+{
+    @force_minor_memprof++;
+    printf("  [%s] Domain %d: Forced minor GC (memprof)\n",
+           strftime("%H:%M:%S", nsecs), arg0);
+}
+
+/*
+ * Major GC Heap Statistics - track heap growth and fragmentation
+ */
+usdt:$1:ocaml:counter__major__heap__words
+{
+    @major_heap_words_sum += arg1;
+    @major_heap_words_samples++;
+    if (arg1 > @major_heap_words_max) {
+        @major_heap_words_max = arg1;
+    }
+}
+
+usdt:$1:ocaml:counter__major__heap__pool__words
+{
+    @major_heap_pool_words_sum += arg1;
+    @major_heap_pool_words_samples++;
+}
+
+usdt:$1:ocaml:counter__major__heap__pool__live__words
+{
+    @major_heap_pool_live_words_sum += arg1;
+    @major_heap_pool_live_words_samples++;
+}
+
+usdt:$1:ocaml:counter__major__heap__large__words
+{
+    @major_heap_large_words_sum += arg1;
+    @major_heap_large_words_samples++;
+}
+
+usdt:$1:ocaml:counter__major__heap__pool__frag__words
+{
+    @major_heap_pool_frag_words_sum += arg1;
+    @major_heap_pool_frag_words_samples++;
+}
+
+usdt:$1:ocaml:counter__major__heap__pool__live__blocks
+{
+    @major_heap_pool_live_blocks_sum += arg1;
+    @major_heap_pool_live_blocks_samples++;
+}
+
+usdt:$1:ocaml:counter__major__heap__large__blocks
+{
+    @major_heap_large_blocks_sum += arg1;
+    @major_heap_large_blocks_samples++;
+}
+
+/*
+ * Major GC Allocation and Work Counters
+ */
+usdt:$1:ocaml:counter__major__allocated__words
+{
+    @major_allocated_words += arg1;
+}
+
+usdt:$1:ocaml:counter__major__allocated__work
+{
+    @major_allocated_work += arg1;
+}
+
+usdt:$1:ocaml:counter__major__dependent__work
+{
+    @major_dependent_work += arg1;
+}
+
+usdt:$1:ocaml:counter__major__extra__work
+{
+    @major_extra_work += arg1;
+}
+
+usdt:$1:ocaml:counter__major__work__counter
+{
+    @major_work_counter_sum += arg1;
+    @major_work_counter_samples++;
+}
+
+usdt:$1:ocaml:counter__major__alloc__counter
+{
+    @major_alloc_counter_sum += arg1;
+    @major_alloc_counter_samples++;
+}
+
+/*
+ * Major GC Slice Metrics - track incremental GC behavior
+ */
+usdt:$1:ocaml:counter__major__slice__target
+{
+    @major_slice_target_sum += arg1;
+    @major_slice_target_samples++;
+}
+
+usdt:$1:ocaml:counter__major__slice__budget
+{
+    @major_slice_budget_sum += arg1;
+    @major_slice_budget_samples++;
+}
+
+/*
+ * Request Counters - track allocation pressure and GC triggers
+ */
+usdt:$1:ocaml:counter__request__major__alloc__shr
+{
+    @request_major_alloc_shr++;
+}
+
+usdt:$1:ocaml:counter__request__major__adjust__gc__speed
+{
+    @request_major_adjust_gc_speed++;
+}
+
+/*
+ * Table Reallocation Counters - track internal table growth
+ */
+usdt:$1:ocaml:counter__request__minor__realloc__ref__table
+{
+    @realloc_ref_table++;
+    printf("  [%s] Domain %d: Reallocating ref_table\n",
+           strftime("%H:%M:%S", nsecs), arg0);
+}
+
+usdt:$1:ocaml:counter__request__minor__realloc__ephe__ref__table
+{
+    @realloc_ephe_ref_table++;
+    printf("  [%s] Domain %d: Reallocating ephe_ref_table\n",
+           strftime("%H:%M:%S", nsecs), arg0);
+}
+
+usdt:$1:ocaml:counter__request__minor__realloc__custom__table
+{
+    @realloc_custom_table++;
+    printf("  [%s] Domain %d: Reallocating custom_table\n",
+           strftime("%H:%M:%S", nsecs), arg0);
+}
+
+/*
+ * Print summary on exit
+ */
+END
+{
+    printf("\n");
+    printf("========================================================================\n");
+    printf("OCaml GC Counter Summary\n");
+    printf("========================================================================\n");
+
+    printf("\n--- Minor GC Counters ---\n");
+    printf("  Total promoted (bytes):     %lu\n", @minor_promoted_bytes);
+    printf("  Total promoted (words):     %lu\n", @minor_promoted_words);
+    printf("  Total allocated (bytes):    %lu\n", @minor_allocated_bytes);
+    printf("  Total allocated (words):    %lu\n", @minor_allocated_words);
+    printf("  Promotion events:           %lu\n", @minor_promoted_count);
+    printf("  Allocation events:          %lu\n", @minor_allocated_count);
+
+    printf("\n--- Force Minor GC Reasons ---\n");
+    printf("  Alloc small:                %lu\n", @force_minor_alloc_small);
+    printf("  Make vect:                  %lu\n", @force_minor_make_vect);
+    printf("  Set heap size:              %lu\n", @force_minor_set_heap_size);
+    printf("  Memprof:                    %lu\n", @force_minor_memprof);
+
+    printf("\n--- Major GC Heap Statistics (avg in words) ---\n");
+    if (@major_heap_words_samples > 0) {
+        printf("  Total heap words (avg):     %lu\n",
+               @major_heap_words_sum / @major_heap_words_samples);
+    }
+    printf("  Total heap words (max):     %lu\n", @major_heap_words_max);
+    if (@major_heap_pool_words_samples > 0) {
+        printf("  Pool words:                 %lu\n",
+               @major_heap_pool_words_sum / @major_heap_pool_words_samples);
+    }
+    if (@major_heap_pool_live_words_samples > 0) {
+        printf("  Pool live words:            %lu\n",
+               @major_heap_pool_live_words_sum / @major_heap_pool_live_words_samples);
+    }
+    if (@major_heap_large_words_samples > 0) {
+        printf("  Large words:                %lu\n",
+               @major_heap_large_words_sum / @major_heap_large_words_samples);
+    }
+    if (@major_heap_pool_frag_words_samples > 0) {
+        printf("  Pool fragmentation words:   %lu\n",
+               @major_heap_pool_frag_words_sum / @major_heap_pool_frag_words_samples);
+    }
+    if (@major_heap_pool_live_blocks_samples > 0) {
+        printf("  Pool live blocks:           %lu\n",
+               @major_heap_pool_live_blocks_sum / @major_heap_pool_live_blocks_samples);
+    }
+    if (@major_heap_large_blocks_samples > 0) {
+        printf("  Large blocks:               %lu\n",
+               @major_heap_large_blocks_sum / @major_heap_large_blocks_samples);
+    }
+
+    printf("\n--- Major GC Work Counters ---\n");
+    printf("  Total allocated words:      %lu\n", @major_allocated_words);
+    printf("  Total allocated work:       %lu\n", @major_allocated_work);
+    printf("  Total dependent work:       %lu\n", @major_dependent_work);
+    printf("  Total extra work:           %lu\n", @major_extra_work);
+    if (@major_work_counter_samples > 0) {
+        printf("  Avg work counter:           %lu\n",
+               @major_work_counter_sum / @major_work_counter_samples);
+    }
+    if (@major_alloc_counter_samples > 0) {
+        printf("  Avg alloc counter:          %lu\n",
+               @major_alloc_counter_sum / @major_alloc_counter_samples);
+    }
+
+    printf("\n--- Major GC Slice Metrics (avg) ---\n");
+    if (@major_slice_target_samples > 0) {
+        printf("  Avg slice target:           %lu\n",
+               @major_slice_target_sum / @major_slice_target_samples);
+    }
+    if (@major_slice_budget_samples > 0) {
+        printf("  Avg slice budget:           %lu\n",
+               @major_slice_budget_sum / @major_slice_budget_samples);
+    }
+
+    printf("\n--- Request Counters ---\n");
+    printf("  Major alloc requests:       %lu\n", @request_major_alloc_shr);
+    printf("  GC speed adjustments:       %lu\n", @request_major_adjust_gc_speed);
+
+    printf("\n--- Table Reallocation Events ---\n");
+    printf("  Ref table reallocations:    %lu\n", @realloc_ref_table);
+    printf("  Ephe ref table reallocations: %lu\n", @realloc_ephe_ref_table);
+    printf("  Custom table reallocations: %lu\n", @realloc_custom_table);
+
+    printf("\n");
+    printf("========================================================================\n");
+
+    /* Clean up all maps */
+    clear(@minor_promoted_bytes);
+    clear(@minor_promoted_words);
+    clear(@minor_allocated_bytes);
+    clear(@minor_allocated_words);
+    clear(@minor_promoted_count);
+    clear(@minor_allocated_count);
+    clear(@force_minor_alloc_small);
+    clear(@force_minor_make_vect);
+    clear(@force_minor_set_heap_size);
+    clear(@force_minor_memprof);
+    clear(@major_heap_words_sum);
+    clear(@major_heap_words_samples);
+    clear(@major_heap_words_max);
+    clear(@major_heap_pool_words_sum);
+    clear(@major_heap_pool_words_samples);
+    clear(@major_heap_pool_live_words_sum);
+    clear(@major_heap_pool_live_words_samples);
+    clear(@major_heap_large_words_sum);
+    clear(@major_heap_large_words_samples);
+    clear(@major_heap_pool_frag_words_sum);
+    clear(@major_heap_pool_frag_words_samples);
+    clear(@major_heap_pool_live_blocks_sum);
+    clear(@major_heap_pool_live_blocks_samples);
+    clear(@major_heap_large_blocks_sum);
+    clear(@major_heap_large_blocks_samples);
+    clear(@major_allocated_words);
+    clear(@major_allocated_work);
+    clear(@major_dependent_work);
+    clear(@major_extra_work);
+    clear(@major_work_counter_sum);
+    clear(@major_work_counter_samples);
+    clear(@major_alloc_counter_sum);
+    clear(@major_alloc_counter_samples);
+    clear(@major_slice_target_sum);
+    clear(@major_slice_target_samples);
+    clear(@major_slice_budget_sum);
+    clear(@major_slice_budget_samples);
+    clear(@request_major_alloc_shr);
+    clear(@request_major_adjust_gc_speed);
+    clear(@realloc_ref_table);
+    clear(@realloc_ephe_ref_table);
+    clear(@realloc_custom_table);
+}

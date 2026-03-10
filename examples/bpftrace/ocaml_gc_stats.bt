@@ -1,0 +1,340 @@
+#!/usr/bin/env bpftrace
+/*
+ * ocaml_gc_stats.bt - OCaml GC Statistics Monitor using USDT probes
+ *
+ * This bpftrace script replicates the functionality of `olly gc-stats`
+ * using USDT probes instead of the runtime_events ring buffer.
+ * bpftrace port of ocaml_gc_stats.d.
+ *
+ * Usage:
+ *   sudo bpftrace ocaml_gc_stats.bt /path/to/ocaml_binary
+ *   sudo bpftrace -c './your_ocaml_program' ocaml_gc_stats.bt ./your_ocaml_program
+ *   sudo bpftrace -p <pid> ocaml_gc_stats.bt /path/to/ocaml_binary
+ *
+ * The first positional argument ($1) must be the path to the OCaml binary.
+ *
+ * The script tracks:
+ * - GC latency (minor and major GC cycles)
+ * - Per-domain GC time
+ * - GC event counts
+ * - Minor/Major GC counters (promoted bytes, allocated bytes, heap stats)
+ */
+
+BEGIN
+{
+    printf("Tracing OCaml GC activity... Hit Ctrl-C to end.\n");
+    @start_time = nsecs;
+}
+
+/* Track domain spawn/terminate for CPU time calculation */
+usdt:$1:ocaml:domain__spawn
+{
+    @domain_spawn_time[arg0] = nsecs;
+}
+
+usdt:$1:ocaml:domain__terminate
+{
+    @domain_cpu_time[arg0] += nsecs - @domain_spawn_time[arg0];
+}
+
+/* Track runtime start/stop for wall time */
+usdt:$1:ocaml:runtime__begin
+{
+    @runtime_start = nsecs;
+}
+
+usdt:$1:ocaml:runtime__end
+{
+    @runtime_end = nsecs;
+}
+
+/*
+ * Minor GC tracking - measures latency and counts events
+ */
+usdt:$1:ocaml:gc__minor__begin
+{
+    @minor_start[arg0] = nsecs;
+    @minor_gc_count++;
+}
+
+usdt:$1:ocaml:gc__minor__end
+/@minor_start[arg0]/
+{
+    $domain_id = arg0;
+    $promoted_words = arg1;
+    $allocated_words = arg2;
+    $latency_ns = nsecs - @minor_start[$domain_id];
+
+    /* Record latency distributions */
+    @minor_gc_latency = hist($latency_ns);
+    @gc_latency_all = hist($latency_ns);
+
+    /* Track GC time per domain */
+    @domain_gc_time[$domain_id] += $latency_ns;
+
+    /* Track promoted and allocated words */
+    @total_promoted_words += $promoted_words;
+    @total_allocated_words += $allocated_words;
+
+    delete(@minor_start[$domain_id]);
+}
+
+/*
+ * Major GC tracking - measures latency of major GC cycles
+ */
+usdt:$1:ocaml:gc__major__begin
+{
+    @major_start[arg0] = nsecs;
+    @major_gc_count++;
+}
+
+usdt:$1:ocaml:gc__major__end
+/@major_start[arg0]/
+{
+    $domain_id = arg0;
+    $latency_ns = nsecs - @major_start[$domain_id];
+
+    /* Record latency */
+    @major_gc_latency = hist($latency_ns);
+    @gc_latency_all = hist($latency_ns);
+
+    /* Track GC time per domain */
+    @domain_gc_time[$domain_id] += $latency_ns;
+
+    delete(@major_start[$domain_id]);
+}
+
+/*
+ * Major GC slice tracking - for incremental major GC
+ */
+usdt:$1:ocaml:gc__major__slice__begin
+{
+    @slice_start[arg0] = nsecs;
+}
+
+usdt:$1:ocaml:gc__major__slice__end
+/@slice_start[arg0]/
+{
+    $domain_id = arg0;
+    $marked_words = arg1;
+    $latency_ns = nsecs - @slice_start[$domain_id];
+
+    @major_slice_latency = hist($latency_ns);
+    @domain_gc_time[$domain_id] += $latency_ns;
+    @total_marked_words += $marked_words;
+
+    delete(@slice_start[$domain_id]);
+}
+
+/*
+ * Track runtime event counters - these provide detailed GC metrics
+ */
+
+/* Minor GC counters */
+usdt:$1:ocaml:counter__minor__promoted
+{
+    @minor_promoted_bytes += arg1;
+}
+
+usdt:$1:ocaml:counter__minor__allocated
+{
+    @minor_allocated_bytes += arg1;
+}
+
+/* Force minor GC reasons - track why GC was triggered */
+usdt:$1:ocaml:counter__force__minor__alloc__small
+{
+    @force_minor_alloc_small++;
+}
+
+usdt:$1:ocaml:counter__force__minor__make__vect
+{
+    @force_minor_make_vect++;
+}
+
+usdt:$1:ocaml:counter__force__minor__memprof
+{
+    @force_minor_memprof++;
+}
+
+/* Major GC heap statistics */
+usdt:$1:ocaml:counter__major__heap__words
+{
+    @major_heap_words_sum += arg1;
+    @major_heap_words_samples++;
+    if (arg1 > @major_heap_words_max) {
+        @major_heap_words_max = arg1;
+    }
+}
+
+usdt:$1:ocaml:counter__major__heap__pool__words
+{
+    @major_heap_pool_words_sum += arg1;
+    @major_heap_pool_words_samples++;
+}
+
+usdt:$1:ocaml:counter__major__heap__large__words
+{
+    @major_heap_large_words_sum += arg1;
+    @major_heap_large_words_samples++;
+}
+
+usdt:$1:ocaml:counter__major__heap__pool__live__words
+{
+    @major_heap_pool_live_words_sum += arg1;
+    @major_heap_pool_live_words_samples++;
+}
+
+usdt:$1:ocaml:counter__major__allocated__words
+{
+    @major_allocated_words += arg1;
+}
+
+/* Major GC work counters */
+usdt:$1:ocaml:counter__major__slice__budget
+{
+    @major_slice_budget_sum += arg1;
+    @major_slice_budget_samples++;
+}
+
+usdt:$1:ocaml:counter__major__slice__target
+{
+    @major_slice_target_sum += arg1;
+    @major_slice_target_samples++;
+}
+
+/*
+ * Stop-the-World event tracking
+ */
+usdt:$1:ocaml:stw__begin
+{
+    @stw_start[arg0] = nsecs;
+}
+
+usdt:$1:ocaml:stw__end
+/@stw_start[arg0]/
+{
+    $domain_id = arg0;
+    $duration_ns = arg1;
+
+    @stw_latency = hist($duration_ns);
+    @domain_gc_time[$domain_id] += $duration_ns;
+
+    delete(@stw_start[$domain_id]);
+}
+
+/*
+ * Print summary statistics on exit
+ */
+END
+{
+    $wall_time_ns = nsecs - @start_time;
+    $wall_time_s = $wall_time_ns / 1000000000;
+    $wall_time_frac = ($wall_time_ns % 1000000000) / 1000000;
+
+    printf("\n");
+    printf("========================================\n");
+    printf("OCaml GC Statistics Summary\n");
+    printf("========================================\n");
+    printf("\n");
+
+    printf("Execution times:\n");
+    printf("  Wall time (s): %lu.%03lu\n", $wall_time_s, $wall_time_frac);
+
+    printf("\n");
+    printf("GC event counts:\n");
+    printf("  Minor GCs: %lu\n", @minor_gc_count);
+    printf("  Major GCs: %lu\n", @major_gc_count);
+
+    printf("\n");
+    printf("Force Minor GC reasons:\n");
+    printf("  Alloc small: %lu\n", @force_minor_alloc_small);
+    printf("  Make vect: %lu\n", @force_minor_make_vect);
+    printf("  Memprof: %lu\n", @force_minor_memprof);
+
+    printf("\n");
+    printf("Memory statistics:\n");
+    printf("  Total promoted bytes: %lu\n", @minor_promoted_bytes);
+    printf("  Total allocated bytes: %lu\n", @minor_allocated_bytes);
+    if (@major_heap_words_samples > 0) {
+        printf("  Avg major heap words: %lu\n",
+               @major_heap_words_sum / @major_heap_words_samples);
+    }
+    printf("  Max major heap words: %lu\n", @major_heap_words_max);
+    printf("  Total major allocated words: %lu\n", @major_allocated_words);
+
+    printf("\n");
+    printf("Per-domain GC time (nanoseconds):\n");
+    print(@domain_gc_time);
+
+    printf("\n");
+    printf("========================================\n");
+    printf("GC Latency Distribution (All GC events)\n");
+    printf("========================================\n");
+    print(@gc_latency_all);
+
+    printf("\n");
+    printf("========================================\n");
+    printf("Minor GC Latency Distribution\n");
+    printf("========================================\n");
+    print(@minor_gc_latency);
+
+    printf("\n");
+    printf("========================================\n");
+    printf("Major GC Latency Distribution\n");
+    printf("========================================\n");
+    print(@major_gc_latency);
+
+    printf("\n");
+    printf("========================================\n");
+    printf("Major GC Slice Latency Distribution\n");
+    printf("========================================\n");
+    print(@major_slice_latency);
+
+    printf("\n");
+    printf("========================================\n");
+    printf("Stop-the-World Latency Distribution\n");
+    printf("========================================\n");
+    print(@stw_latency);
+
+    /* Clean up internal maps */
+    clear(@start_time);
+    clear(@runtime_start);
+    clear(@runtime_end);
+    clear(@minor_start);
+    clear(@major_start);
+    clear(@slice_start);
+    clear(@stw_start);
+    clear(@domain_spawn_time);
+    clear(@domain_cpu_time);
+    clear(@domain_gc_time);
+    clear(@minor_gc_count);
+    clear(@major_gc_count);
+    clear(@force_minor_alloc_small);
+    clear(@force_minor_make_vect);
+    clear(@force_minor_memprof);
+    clear(@minor_promoted_bytes);
+    clear(@minor_allocated_bytes);
+    clear(@major_heap_words_sum);
+    clear(@major_heap_words_samples);
+    clear(@major_heap_words_max);
+    clear(@major_heap_pool_words_sum);
+    clear(@major_heap_pool_words_samples);
+    clear(@major_heap_large_words_sum);
+    clear(@major_heap_large_words_samples);
+    clear(@major_heap_pool_live_words_sum);
+    clear(@major_heap_pool_live_words_samples);
+    clear(@major_allocated_words);
+    clear(@major_slice_budget_sum);
+    clear(@major_slice_budget_samples);
+    clear(@major_slice_target_sum);
+    clear(@major_slice_target_samples);
+    clear(@total_promoted_words);
+    clear(@total_allocated_words);
+    clear(@total_marked_words);
+    clear(@gc_latency_all);
+    clear(@minor_gc_latency);
+    clear(@major_gc_latency);
+    clear(@major_slice_latency);
+    clear(@stw_latency);
+}

@@ -1,0 +1,212 @@
+#!/usr/bin/env bpftrace
+/*
+ * ocaml_stw_sync_detailed.bt - Detailed STW Synchronization Analysis
+ *
+ * This script uses granular USDT probes to measure the exact time it takes
+ * for each domain to respond to STW interrupt requests. It tracks:
+ *
+ * - Per-domain interrupt response latency (interrupt sent -> handler enter)
+ * - Which domain is slowest to respond in each STW section
+ * - Synchronization spread (time between first and last domain entering)
+ * - Histogram of response times overall and per-domain
+ * - Barrier arrival times
+ *
+ * bpftrace port of ocaml_stw_sync_detailed.d.
+ *
+ * Usage:
+ *   sudo bpftrace ocaml_stw_sync_detailed.bt /path/to/ocaml_binary
+ *   sudo bpftrace -c './your_ocaml_program' ocaml_stw_sync_detailed.bt ./your_ocaml_program
+ *   sudo bpftrace -p <pid> ocaml_stw_sync_detailed.bt /path/to/ocaml_binary
+ *
+ * The first positional argument ($1) must be the path to the OCaml binary.
+ *
+ * Press Ctrl-C to see summary statistics.
+ */
+
+BEGIN
+{
+    printf("=== OCaml STW Synchronization Detailed Analysis ===\n");
+    printf("Tracking interrupt response latency per domain...\n");
+    printf("Press Ctrl-C to see report\n\n");
+
+    @stw_count = 0;
+    @total_interrupts = 0;
+}
+
+/*
+ * Track when STW leader begins and records the leader for this STW
+ */
+usdt:$1:ocaml:stw__begin
+/arg1 == 2/
+{
+    $stw_id = @stw_count;
+    @stw_leader[$stw_id] = arg0;
+    @stw_start_time[$stw_id] = nsecs;
+    @stw_first_enter[$stw_id] = 0;
+    @stw_last_enter[$stw_id] = 0;
+    @stw_domain_count[$stw_id] = 0;
+
+    printf("[STW %lu] Leader domain %d starting\n", $stw_id, arg0);
+}
+
+/*
+ * Track when leader sends interrupt to each domain
+ */
+usdt:$1:ocaml:stw__interrupt__sent
+{
+    $stw_id = @stw_count;
+    $leader = arg0;
+    $target = arg1;
+
+    /* Store the send time for this domain in this STW */
+    @interrupt_sent[$stw_id, $target] = nsecs;
+    @total_interrupts++;
+
+    printf("  [STW %lu] Leader %d -> Domain %d: interrupt sent\n",
+           $stw_id, $leader, $target);
+}
+
+/*
+ * Track when each domain enters STW handler (responding to interrupt)
+ */
+usdt:$1:ocaml:stw__handler__enter
+{
+    $domain = arg0;
+    $stw_id = @stw_count;
+    $enter_time = nsecs;
+
+    /* Look up when interrupt was sent to this domain */
+    $sent_time = @interrupt_sent[$stw_id, $domain];
+
+    /* Calculate response latency */
+    $latency = 0;
+    if ($sent_time > 0) {
+        $latency = $enter_time - $sent_time;
+
+        /* Record histograms */
+        @interrupt_response_latency = hist($latency);
+        @latency_by_domain[$domain] = hist($latency);
+    }
+
+    /* Track first domain to enter */
+    if (@stw_first_enter[$stw_id] == 0 ||
+        $enter_time < @stw_first_enter[$stw_id]) {
+        @stw_first_enter[$stw_id] = $enter_time;
+        @stw_first_domain[$stw_id] = $domain;
+    }
+
+    /* Track last domain to enter */
+    if ($enter_time > @stw_last_enter[$stw_id]) {
+        @stw_last_enter[$stw_id] = $enter_time;
+        @stw_last_domain[$stw_id] = $domain;
+    }
+
+    @stw_domain_count[$stw_id]++;
+
+    printf("  [STW %lu] Domain %d: handler entered (latency: %lu ns)\n",
+           $stw_id, $domain, $latency);
+}
+
+/*
+ * Track barrier arrivals
+ */
+usdt:$1:ocaml:stw__barrier__enter
+{
+    $domain = arg0;
+    $barrier_id = arg1;
+    $stw_id = @stw_count;
+
+    printf("  [STW %lu] Domain %d: arrived at barrier %d\n",
+           $stw_id, $domain, $barrier_id);
+}
+
+/*
+ * When leader completes STW, calculate and report statistics
+ */
+usdt:$1:ocaml:stw__end
+/@stw_leader[@stw_count] == arg0/
+{
+    $stw_id = @stw_count;
+    $leader = arg0;
+    $num_domains = @stw_domain_count[$stw_id];
+    $first_time = @stw_first_enter[$stw_id];
+    $last_time = @stw_last_enter[$stw_id];
+    $sync_spread = $last_time - $first_time;
+    $first_dom = @stw_first_domain[$stw_id];
+    $last_dom = @stw_last_domain[$stw_id];
+
+    printf("[STW %lu] Completed:\n", $stw_id);
+    printf("  Domains: %lu\n", $num_domains);
+    printf("  First to enter: domain %lu at offset %lu ns\n",
+           $first_dom, $first_time - @stw_start_time[$stw_id]);
+    printf("  Last to enter: domain %lu at offset %lu ns\n",
+           $last_dom, $last_time - @stw_start_time[$stw_id]);
+    printf("  Sync spread: %lu ns\n\n", $sync_spread);
+
+    /* Record sync spread statistics */
+    @sync_spread = hist($sync_spread);
+    @sync_spread_us = lhist($sync_spread / 1000, 0, 10000, 100);
+    @slowest_domain_id = lhist($last_dom, 0, 64, 1);
+
+    /* Calculate average response time for this STW */
+    if ($num_domains > 1) {
+        $avg_response = $sync_spread / ($num_domains - 1);
+        @avg_response_per_stw = hist($avg_response);
+    }
+
+    /* Move to next STW */
+    @stw_count++;
+}
+
+END
+{
+    printf("\n");
+    printf("=============================================================\n");
+    printf("=== STW Synchronization Analysis Summary ===\n");
+    printf("=============================================================\n\n");
+
+    printf("Total STW sections observed: %lu\n", @stw_count);
+    printf("Total interrupts sent: %lu\n\n", @total_interrupts);
+
+    printf("--- Interrupt Response Latency (all domains) ---\n");
+    printf("Distribution of time from interrupt sent to handler entry:\n");
+    print(@interrupt_response_latency);
+
+    printf("\n--- Interrupt Response Latency by Domain ---\n");
+    print(@latency_by_domain);
+
+    printf("\n--- Synchronization Spread ---\n");
+    printf("Time between first and last domain entering STW handler:\n");
+    print(@sync_spread);
+
+    printf("\n--- Synchronization Spread (microseconds) ---\n");
+    print(@sync_spread_us);
+
+    printf("\n--- Average Response Time per STW ---\n");
+    printf("Average of all domain response times within each STW:\n");
+    print(@avg_response_per_stw);
+
+    printf("\n--- Slowest Domain Distribution ---\n");
+    printf("Which domain was last to enter the handler:\n");
+    print(@slowest_domain_id);
+
+    printf("\n=============================================================\n");
+
+    /* Clean up maps */
+    clear(@stw_count);
+    clear(@total_interrupts);
+    clear(@stw_leader);
+    clear(@stw_start_time);
+    clear(@stw_first_enter);
+    clear(@stw_last_enter);
+    clear(@stw_first_domain);
+    clear(@stw_last_domain);
+    clear(@stw_domain_count);
+    clear(@interrupt_sent);
+    clear(@interrupt_response_latency);
+    clear(@latency_by_domain);
+    clear(@sync_spread);
+    clear(@sync_spread_us);
+    clear(@avg_response_per_stw);
+    clear(@slowest_domain_id);
+}

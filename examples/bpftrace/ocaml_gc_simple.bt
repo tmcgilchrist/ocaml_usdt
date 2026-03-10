@@ -1,0 +1,120 @@
+#!/usr/bin/env bpftrace
+/*
+ * ocaml_gc_simple.bt - Simple OCaml GC Monitor
+ *
+ * This script prints a message for each GC cycle showing the type,
+ * duration, and key statistics. bpftrace port of ocaml_gc_simple.d.
+ *
+ * Usage:
+ *   sudo bpftrace ocaml_gc_simple.bt /path/to/ocaml_binary
+ *   sudo bpftrace -c './your_ocaml_program' ocaml_gc_simple.bt ./your_ocaml_program
+ *   sudo bpftrace -p <pid> ocaml_gc_simple.bt /path/to/ocaml_binary
+ *
+ * The first positional argument ($1) must be the path to the OCaml binary.
+ *
+ * List available probes:
+ *   sudo bpftrace -l 'usdt:/path/to/ocaml_binary:ocaml:*'
+ *
+ * Example output:
+ *   TIME(ms)    DOMAIN  TYPE      DURATION(ms)  PROMOTED(KB)  ALLOCATED(KB)
+ *   1234        0       Minor     0             128           256
+ *   2345        0       Major     45            -             -
+ */
+
+BEGIN
+{
+    printf("%-12s %-7s %-10s %-13s %-13s %-13s\n",
+           "TIME(ms)", "DOMAIN", "TYPE", "DURATION(ms)",
+           "PROMOTED(KB)", "ALLOCATED(KB)");
+    @start_time = nsecs;
+}
+
+/* Track Minor GC start */
+usdt:$1:ocaml:gc__minor__begin
+{
+    @minor_start[arg0] = nsecs;
+}
+
+/* Track Minor GC end and print stats */
+usdt:$1:ocaml:gc__minor__end
+/@minor_start[arg0]/
+{
+    $domain_id = arg0;
+    $promoted_words = arg1;
+    $allocated_words = arg2;
+
+    $duration_ms = (nsecs - @minor_start[$domain_id]) / 1000000;
+    $time_ms = (nsecs - @start_time) / 1000000;
+
+    /* Convert words to KB (word = 8 bytes on 64-bit) */
+    $promoted_kb = ($promoted_words * 8) / 1024;
+    $allocated_kb = ($allocated_words * 8) / 1024;
+
+    printf("%-12lu %-7d %-10s %-13lu %-13lu %-13lu\n",
+           $time_ms, $domain_id, "Minor",
+           $duration_ms, $promoted_kb, $allocated_kb);
+
+    delete(@minor_start[$domain_id]);
+}
+
+/* Track Major GC start */
+usdt:$1:ocaml:gc__major__begin
+{
+    @major_start[arg0] = nsecs;
+}
+
+/* Track Major GC end and print stats */
+usdt:$1:ocaml:gc__major__end
+/@major_start[arg0]/
+{
+    $domain_id = arg0;
+    $duration_ms = (nsecs - @major_start[$domain_id]) / 1000000;
+    $time_ms = (nsecs - @start_time) / 1000000;
+
+    printf("%-12lu %-7d %-10s %-13lu %-13s %-13s\n",
+           $time_ms, $domain_id, "Major",
+           $duration_ms, "-", "-");
+
+    delete(@major_start[$domain_id]);
+}
+
+/* Track Major GC slice */
+usdt:$1:ocaml:gc__major__slice__end
+{
+    $domain_id = arg0;
+    $marked_kb = (arg1 * 8) / 1024;
+    $time_ms = (nsecs - @start_time) / 1000000;
+
+    printf("%-12lu %-7d %-10s %-13s %-13lu %-13s\n",
+           $time_ms, $domain_id, "MajorSlice",
+           "-", $marked_kb, "-");
+}
+
+/* Track compaction events */
+usdt:$1:ocaml:gc__compact__begin
+{
+    @compact_start[arg0] = nsecs;
+}
+
+usdt:$1:ocaml:gc__compact__end
+/@compact_start[arg0]/
+{
+    $domain_id = arg0;
+    $duration_ms = (nsecs - @compact_start[$domain_id]) / 1000000;
+    $time_ms = (nsecs - @start_time) / 1000000;
+
+    printf("%-12lu %-7d %-10s %-13lu %-13s %-13s\n",
+           $time_ms, $domain_id, "Compact",
+           $duration_ms, "-", "-");
+
+    delete(@compact_start[$domain_id]);
+}
+
+END
+{
+    /* Clean up internal maps so they don't get auto-printed */
+    clear(@start_time);
+    clear(@minor_start);
+    clear(@major_start);
+    clear(@compact_start);
+}

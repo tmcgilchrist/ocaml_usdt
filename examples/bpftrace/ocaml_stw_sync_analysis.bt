@@ -1,0 +1,164 @@
+#!/usr/bin/env bpftrace
+/*
+ * ocaml_stw_sync_analysis.bt - Analyze STW synchronization delays
+ *
+ * This script tracks how long it takes for each domain to respond to
+ * STW interrupt requests. It identifies slow domains and measures the
+ * latency between the first and last domain entering the STW section.
+ * bpftrace port of ocaml_stw_sync_analysis.d.
+ *
+ * Usage:
+ *   sudo bpftrace ocaml_stw_sync_analysis.bt /path/to/ocaml_binary
+ *   sudo bpftrace -c './your_ocaml_program' ocaml_stw_sync_analysis.bt ./your_ocaml_program
+ *   sudo bpftrace -p <pid> ocaml_stw_sync_analysis.bt /path/to/ocaml_binary
+ *
+ * The first positional argument ($1) must be the path to the OCaml binary.
+ *
+ * Reason codes for stw__begin: 0=API_BARRIER, 1=HANDLER, 2=LEADER
+ */
+
+BEGIN
+{
+    printf("Tracing OCaml STW synchronization delays...\n");
+    printf("Press Ctrl-C to see report\n\n");
+    @stw_count = 0;
+}
+
+/*
+ * Track when STW leader begins and sends interrupts
+ * Reason codes: 0=API_BARRIER, 1=HANDLER, 2=LEADER
+ */
+usdt:$1:ocaml:stw__begin
+/arg1 == 2/
+{
+    /* Leader starting STW section */
+    $stw_id = @stw_count;
+    @stw_start[$stw_id] = nsecs;
+    @stw_leader[$stw_id] = arg0;
+    @stw_domains_seen[$stw_id] = 1;
+
+    /* Track the leader's own entry time */
+    @domain_enter_time[$stw_id, arg0] = nsecs;
+
+    /* Track first/last entering domain for this STW */
+    @stw_first_enter[$stw_id] = nsecs;
+    @stw_first_domain[$stw_id] = arg0;
+    @stw_last_enter[$stw_id] = nsecs;
+    @stw_last_domain[$stw_id] = arg0;
+
+    printf("[STW %lu] Leader domain %d initiating STW section\n",
+           $stw_id, arg0);
+}
+
+/*
+ * Track when each domain enters STW handler
+ * Reason codes: 0=API_BARRIER, 1=HANDLER, 2=LEADER
+ */
+usdt:$1:ocaml:stw__begin
+/arg1 == 1/
+{
+    $domain_id = arg0;
+    $stw_id = @stw_count;
+    $enter_time = nsecs;
+
+    /* Record when this domain entered */
+    @domain_enter_time[$stw_id, $domain_id] = $enter_time;
+    @stw_domains_seen[$stw_id]++;
+
+    /* Calculate delay since leader started */
+    $delay = $enter_time - @stw_start[$stw_id];
+
+    printf("  [STW %lu] Domain %d entered handler after %lu ns\n",
+           $stw_id, $domain_id, $delay);
+
+    /* Track first/last domain to enter */
+    if ($enter_time < @stw_first_enter[$stw_id]) {
+        @stw_first_enter[$stw_id] = $enter_time;
+        @stw_first_domain[$stw_id] = $domain_id;
+    }
+    if ($enter_time > @stw_last_enter[$stw_id]) {
+        @stw_last_enter[$stw_id] = $enter_time;
+        @stw_last_domain[$stw_id] = $domain_id;
+    }
+
+    /* Track histogram of response times */
+    @response_time = hist($delay);
+    @response_time_by_domain[$domain_id] = hist($delay);
+}
+
+/*
+ * Track when STW section ends for each domain
+ */
+usdt:$1:ocaml:stw__end
+{
+    $domain_id = arg0;
+    $stw_id = @stw_count;
+    $start_time = @domain_enter_time[$stw_id, $domain_id];
+
+    if ($start_time > 0) {
+        $duration = nsecs - $start_time;
+        @stw_duration_by_domain[$domain_id] = hist($duration);
+    }
+}
+
+/*
+ * When the leader completes, calculate statistics for this STW
+ */
+usdt:$1:ocaml:stw__end
+/@stw_leader[@stw_count] == arg0/
+{
+    $stw_id = @stw_count;
+    $num_domains = @stw_domains_seen[$stw_id];
+    $sync_spread = @stw_last_enter[$stw_id] - @stw_first_enter[$stw_id];
+    $first_dom = @stw_first_domain[$stw_id];
+    $last_dom = @stw_last_domain[$stw_id];
+
+    printf("[STW %lu] Completed: %lu domains, sync spread: %lu ns\n",
+           $stw_id, $num_domains, $sync_spread);
+    printf("  First: domain %lu, Slowest: domain %lu (delta: %lu ns)\n\n",
+           $first_dom, $last_dom, $sync_spread);
+
+    @sync_spread = hist($sync_spread);
+    @slowest_domain_histogram = lhist($last_dom, 0, 64, 1);
+
+    /* Move to next STW section */
+    @stw_count++;
+}
+
+END
+{
+    printf("\n=== OCaml STW Synchronization Analysis ===\n\n");
+
+    printf("Response time from interrupt (all domains):\n");
+    print(@response_time);
+
+    printf("\nResponse time by domain:\n");
+    print(@response_time_by_domain);
+
+    printf("\nSTW duration by domain:\n");
+    print(@stw_duration_by_domain);
+
+    printf("\nSync spread (slowest - fastest domain):\n");
+    print(@sync_spread);
+
+    printf("\nSlowest domain distribution:\n");
+    print(@slowest_domain_histogram);
+
+    printf("\nTotal STW sections observed: %lu\n", @stw_count);
+
+    /* Clean up maps */
+    clear(@stw_count);
+    clear(@stw_start);
+    clear(@stw_leader);
+    clear(@stw_domains_seen);
+    clear(@domain_enter_time);
+    clear(@stw_first_enter);
+    clear(@stw_first_domain);
+    clear(@stw_last_enter);
+    clear(@stw_last_domain);
+    clear(@response_time);
+    clear(@response_time_by_domain);
+    clear(@stw_duration_by_domain);
+    clear(@sync_spread);
+    clear(@slowest_domain_histogram);
+}
